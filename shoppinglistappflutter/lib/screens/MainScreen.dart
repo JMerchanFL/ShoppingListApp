@@ -16,58 +16,50 @@ class Mainscreen extends StatefulWidget {
 
 class _MainscreenState extends State<Mainscreen> {
   List<GroceryItem> _groceryItems = [];
-  bool _isLoading = true;
+  late Future<List<GroceryItem>> _loadedItems;
+  bool _isLading = true;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _loadItems();
+    _loadedItems = _loadItems();
   }
 
-  void _loadItems() async {
-    _isLoading = true;
-
+  Future<List<GroceryItem>> _loadItems() async {
     final url = Uri.https(
       'dummybackendflutter-default-rtdb.firebaseio.com',
       'shopping-list.json',
     );
 
-    try {
-      final response = await http.get(url);
+    final response = await http.get(url);
 
-      if (response.body == 'null') {
-        setState(() {
-          _isLoading = false;
-        });
-        return;
-      }
-
-      final Map<String, dynamic> listData = json.decode(response.body);
-      final List<GroceryItem> loadedItemsList = [];
-      for (final item in listData.entries) {
-        final category = categories.entries
-            .firstWhere(
-              (catItem) => catItem.value.title == item.value['category'],
-            )
-            .value;
-        loadedItemsList.add(
-          GroceryItem(
-            id: item.key,
-            name: item.value['name'],
-            quantity: item.value['quantity'],
-            category: category,
-          ),
-        );
-      }
-      setState(() {
-        _groceryItems = loadedItemsList;
-      });
-    } catch (exception) {
-      setState(() {
-        _error = 'Failed to fetch data, try again later';
-      });
+    if (response.statusCode >= 400) {
+      throw Exception('Error happened');
     }
+
+    if (response.body == 'null') {
+      return [];
+    }
+
+    final Map<String, dynamic> listData = json.decode(response.body);
+    final List<GroceryItem> loadedItemsList = [];
+    for (final item in listData.entries) {
+      final category = categories.entries
+          .firstWhere(
+            (catItem) => catItem.value.title == item.value['category'],
+          )
+          .value;
+      loadedItemsList.add(
+        GroceryItem(
+          id: item.key,
+          name: item.value['name'],
+          quantity: item.value['quantity'],
+          category: category,
+        ),
+      );
+    }
+    return loadedItemsList;
   }
 
   void _addItem() async {
@@ -81,7 +73,6 @@ class _MainscreenState extends State<Mainscreen> {
 
     setState(() {
       _groceryItems.add(newItem);
-      _isLoading = false;
     });
   }
 
@@ -106,28 +97,6 @@ class _MainscreenState extends State<Mainscreen> {
   Widget build(BuildContext context) {
     Widget content = Center(child: Text('No items added yet'));
 
-    if (_isLoading) {
-      content = Center(child: CircularProgressIndicator());
-    }
-
-    if (_groceryItems.isNotEmpty) {
-      content = ListView.builder(
-        itemCount: _groceryItems.length,
-        itemBuilder: (context, index) {
-          final item = _groceryItems[index];
-          return Dismissible(
-            key: ValueKey(item.id),
-            onDismissed: (direction) => _removeItem(item),
-            child: MainItem(item: item),
-          );
-        },
-      );
-    }
-
-    if (_error != null) {
-      content = Center(child: Text(_error!));
-    }
-
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -136,7 +105,34 @@ class _MainscreenState extends State<Mainscreen> {
         ),
         actions: [IconButton(onPressed: _addItem, icon: const Icon(Icons.add))],
       ),
-      body: content,
+      body: FutureBuilder(
+        future: _loadedItems,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return Center(child: CircularProgressIndicator());
+          }
+
+          if (snapshot.hasError) {
+            return Center(child: Text(snapshot.error.toString()));
+          }
+
+          if (snapshot.data!.isEmpty) {
+            return Center(child: Text('No items added yet'));
+          }
+
+          return ListView.builder(
+            itemCount: snapshot.data!.length,
+            itemBuilder: (context, index) {
+              final item = snapshot.data![index];
+              return Dismissible(
+                key: ValueKey(item.id),
+                onDismissed: (direction) => _removeItem(item),
+                child: MainItem(item: item),
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
